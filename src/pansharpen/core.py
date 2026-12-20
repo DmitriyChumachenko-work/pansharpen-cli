@@ -26,6 +26,8 @@ def brovey(ms: np.ndarray, pan: np.ndarray, weights: Sequence[float] | None = No
     w = np.full(ms.shape[0], 1.0 / ms.shape[0]) if weights is None else np.asarray(weights, float)
     if w.shape[0] != ms.shape[0]:
         raise ValueError(f"expected {ms.shape[0]} weights, got {w.shape[0]}")
+    if not w.sum() > 0:
+        raise ValueError("the sum of the weights must be above zero")
     intensity = np.tensordot(w / w.sum(), ms, axes=1)
     ratio = pan / np.maximum(intensity, EPS)
     return ms * ratio
@@ -36,7 +38,38 @@ def simple_mean(ms: np.ndarray, pan: np.ndarray, weights=None) -> np.ndarray:
     return 0.5 * (ms + pan)
 
 
-METHODS: dict[str, Callable] = {"brovey": brovey, "mean": simple_mean}
+def gsa(ms: np.ndarray, pan: np.ndarray, stats: tuple[np.ndarray, np.ndarray]) -> np.ndarray:
+    """Adaptive Gram-Schmidt: add to each band the PAN detail that the MS bands cannot explain.
+
+    stats: band weights of the intensity with the offset last, and the gain of every band (``gsa_stats``).
+    """
+    coef, gain = stats
+    intensity = np.tensordot(coef[:-1], ms, axes=1) + coef[-1]
+    return ms + gain[:, None, None] * (pan - intensity)
+
+
+def gsa_stats(ms_src, pan_src, bands: Sequence[int], size: int = 1024) -> tuple[np.ndarray, np.ndarray]:
+    """Fit PAN = sum(w_i * MS_i) + offset once for the whole scene, on a reduced copy, so blocks have no seams."""
+    k = max(1.0, max(ms_src.width, ms_src.height) / size)
+    w, h = max(1, round(ms_src.width / k)), max(1, round(ms_src.height / k))
+    grid = dict(crs=ms_src.crs, width=w, height=h, resampling=Resampling.average,
+                transform=ms_src.transform * rasterio.Affine.scale(ms_src.width / w, ms_src.height / h))
+    with WarpedVRT(ms_src, **grid) as m, WarpedVRT(pan_src, add_alpha=pan_src.nodata is None, **grid) as p:
+        ms, pan = m.read(list(bands)).astype("float64"), p.read(1).astype("float64")
+        ok = np.all(m.read_masks(list(bands)) > 0, axis=0) & (p.dataset_mask() > 0)
+    if ok.sum() <= len(bands) + 1:
+        raise ValueError("MS and PAN have too few common pixels for the gsa method")
+    x = np.vstack([ms[:, ok], np.ones(ok.sum())])
+    coef = np.linalg.lstsq(x.T, pan[ok], rcond=None)[0]
+    intensity = coef @ x
+    var = intensity.var()
+    if var <= 0:
+        raise ValueError("the image has no contrast; use another method")
+    gain = np.array([np.mean((b - b.mean()) * (intensity - intensity.mean())) for b in x[:-1]]) / var
+    return coef, gain
+
+
+METHODS: dict[str, Callable] = {"brovey": brovey, "mean": simple_mean, "gsa": gsa}
 
 
 def _blocks(height: int, width: int, size: int):
@@ -71,6 +104,9 @@ def pansharpen(
         info = np.iinfo(dtype) if np.issubdtype(dtype, np.integer) else None
         nodata = ms_src.nodata if ms_src.nodata is not None else 0
 
+        if method == "gsa":
+            weights = gsa_stats(ms_src, pan_src, bands)
+
         profile = pan_src.profile.copy()
         profile.update(driver="GTiff", count=len(bands), dtype=dtype, nodata=nodata,
                        tiled=True, blockxsize=512, blockysize=512, compress="deflate",
@@ -87,6 +123,11 @@ def pansharpen(
                 if info is not None:
                     out = np.clip(np.rint(out), info.min, info.max)
                 out = out.astype(dtype)
+                # A valid pixel may equal the nodata value (a true 0); move it one step so that it is not lost.
+                clash = valid & (out == nodata)
+                if clash.any():
+                    step = nodata - 1 if info is not None and nodata >= info.max else nodata + 1
+                    out[clash] = step if info is not None else np.nextafter(np.array(nodata, dtype), np.array(np.inf, dtype))
                 out[:, ~valid] = nodata
                 dst.write(out, window=win)
     return out_path
@@ -108,11 +149,12 @@ def stretch_to_8bit(src_path: str | Path, out_path: str | Path, low: float = 2, 
         for k in ("tiled", "blockxsize", "blockysize", "compress", "BIGTIFF"):
             if driver != "GTiff":
                 profile.pop(k, None)
-        data = src.read(masked=True).astype("float64")
-        out = np.zeros(data.shape, dtype="uint8")
-        for i, (lo, hi) in enumerate(lo_hi):
-            scaled = (data[i] - lo) / max(hi - lo, EPS) * 254 + 1  # 0 is reserved for nodata
-            out[i] = np.clip(scaled, 1, 255).filled(0)
         with rasterio.open(out_path, "w", **profile) as dst:
-            dst.write(out)
+            for win in _blocks(src.height, src.width, 2048):
+                data = src.read(window=win, masked=True).astype("float64")
+                out = np.zeros(data.shape, dtype="uint8")
+                for i, (lo, hi) in enumerate(lo_hi):
+                    scaled = (data[i] - lo) / max(hi - lo, EPS) * 254 + 1  # 0 is reserved for nodata
+                    out[i] = np.clip(scaled, 1, 255).filled(0)
+                dst.write(out, window=win)
     return out_path
