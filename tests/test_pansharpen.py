@@ -75,3 +75,44 @@ def test_cli(pair, tmp_path):
     ms, pan = pair
     assert main([str(ms), str(pan), "-o", str(tmp_path / "c.tif"), "--jpeg"]) == 0
     assert (tmp_path / "c.jpg").exists()
+
+
+def test_zero_weight_sum():
+    with pytest.raises(ValueError, match="weights"):
+        brovey(np.ones((2, 1, 1)), np.ones((1, 1)), [-1, 1])
+
+
+@pytest.mark.parametrize("method", ["brovey", "mean", "gsa"])
+def test_true_zero_is_not_lost(tmp_path, method):
+    rng = np.random.default_rng(0)
+    ms = rng.integers(400, 600, (3, 50, 50)).astype("uint16")
+    ms[:, 10:20, 10:20] = 0
+    pan = rng.integers(400, 600, (1, 200, 200)).astype("uint16")
+    pan[:, 40:80, 40:80] = 0
+    write(tmp_path / "ms.tif", ms, 4, nodata=None)
+    write(tmp_path / "pan.tif", pan, 1, nodata=None)
+    out = pansharpen(tmp_path / "ms.tif", tmp_path / "pan.tif", tmp_path / "o.tif", method=method)
+    with rasterio.open(out) as src:
+        assert (src.read_masks() > 0).all()
+
+
+def test_gsa_is_closer_to_the_truth_than_brovey(tmp_path):
+    rng = np.random.default_rng(1)
+    base = np.kron(rng.random((1, 40, 40)), np.ones((1, 8, 8)))[0] + 0.2 * rng.random((320, 320))
+    truth = np.stack([800 + 900 * base, 600 + 700 * base, 3000 - 1500 * base])  # last band is not seen by PAN
+    pan = 0.5 * truth[0] + 0.5 * truth[1]
+    ms = truth.reshape(3, 80, 4, 80, 4).mean((2, 4))
+    write(tmp_path / "ms.tif", ms.astype("float32"), 4, nodata=None)
+    write(tmp_path / "pan.tif", pan[None].astype("float32"), 1, nodata=None)
+    error = {}
+    for method in ("brovey", "gsa"):
+        with rasterio.open(pansharpen(tmp_path / "ms.tif", tmp_path / "pan.tif", tmp_path / f"{method}.tif",
+                                      method=method)) as src:
+            error[method] = np.sqrt(((src.read() - truth)[:, 8:-8, 8:-8] ** 2).mean())
+    assert error["gsa"] < 0.5 * error["brovey"]
+
+
+def test_gsa_has_no_block_seams(pair, tmp_path):
+    ms, pan = pair
+    a, b = (rasterio.open(pansharpen(ms, pan, tmp_path / f"{n}.tif", method="gsa", block=n)).read() for n in (32, 1024))
+    assert np.array_equal(a, b)
