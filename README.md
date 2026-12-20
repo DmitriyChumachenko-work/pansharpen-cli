@@ -4,7 +4,21 @@ Pansharpening for satellite imagery: fuse a low-resolution **multispectral** ima
 a high-resolution **panchromatic** band and get a sharp colour image, from the command
 line or from Python.
 
-<!-- TODO: add a before/after crop (MS vs pansharpened) from open Landsat 8/9 data -->
+![Before and after pansharpening](docs/pansharpen_demo.png)
+
+*Quality check with the Wald protocol on Sentinel-2 true colour over Astana (12 July 2024):
+the 10 m image was degraded to 20 m as the multispectral input, the mean of its bands at 10 m
+served as the panchromatic band, and the result was compared with the original 10 m image.*
+
+| Method | RMSE (0–255) | ERGAS |
+|---|---|---|
+| Bilinear upsampling, no PAN | 15.9 | 7.7 |
+| `mean` | 11.9 | 5.8 |
+| `brovey` | **4.4** | **2.2** |
+
+*The simulated PAN matches the colour bands exactly, so this is a best case; with a real PAN
+band (Landsat B8 misses blue) expect more colour shift, see the weights tip below.
+Contains modified Copernicus Sentinel data 2024.*
 
 ## Features
 - **Brovey** (with optional per-band weights) and **simple mean** methods
