@@ -21,7 +21,7 @@ band (Landsat B8 misses blue) expect more colour shift, see the weights tip belo
 Contains modified Copernicus Sentinel data 2024.*
 
 ## Features
-- **Brovey** (with optional per-band weights) and **simple mean** methods
+- **Brovey** (with optional per-band weights), **GSA** (adaptive Gram-Schmidt) and **simple mean** methods
 - Works on scenes of any size: the MS image is resampled onto the PAN grid on the fly
   (`WarpedVRT`) and processed in blocks, so memory use stays flat
 - Any sensor and CRS: Landsat 8/9 (30 m MS + 15 m PAN), SPOT, Pléiades, WorldView...
@@ -51,6 +51,7 @@ stretch_to_8bit(out, "sharp.jpg", driver="JPEG")
 | Method | Formula | Notes |
 |---|---|---|
 | `brovey` | `MS_i * PAN / I`, `I = Σ w_i MS_i` | sharp, strong colour shift if PAN and MS spectra differ |
+| `gsa` | `MS_i + g_i (PAN - I)`, `I` fitted to PAN by least squares | keeps colour best when PAN does not cover all bands; weights are found automatically |
 | `mean` | `(MS_i + PAN) / 2` | soft, colour-safe baseline |
 
 Tip: the Landsat 8/9 PAN band covers about 0.50–0.68 µm (green to red) and misses blue,
