@@ -116,3 +116,10 @@ def test_gsa_has_no_block_seams(pair, tmp_path):
     ms, pan = pair
     a, b = (rasterio.open(pansharpen(ms, pan, tmp_path / f"{n}.tif", method="gsa", block=n)).read() for n in (32, 1024))
     assert np.array_equal(a, b)
+
+
+@pytest.mark.parametrize("weights", [[1, -0.5, 1], [1, float("nan"), 1]])
+def test_negative_or_nan_weights_are_refused(weights):
+    ms = np.ones((3, 4, 4))
+    with pytest.raises(ValueError, match="weights"):
+        brovey(ms, np.ones((4, 4)), weights)

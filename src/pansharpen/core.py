@@ -26,8 +26,8 @@ def brovey(ms: np.ndarray, pan: np.ndarray, weights: Sequence[float] | None = No
     w = np.full(ms.shape[0], 1.0 / ms.shape[0]) if weights is None else np.asarray(weights, float)
     if w.shape[0] != ms.shape[0]:
         raise ValueError(f"expected {ms.shape[0]} weights, got {w.shape[0]}")
-    if not w.sum() > 0:
-        raise ValueError("the sum of the weights must be above zero")
+    if not np.all(np.isfinite(w)) or np.any(w < 0) or not w.sum() > 0:
+        raise ValueError(f"weights must be zero or positive with a sum above zero, got {list(w)}")
     intensity = np.tensordot(w / w.sum(), ms, axes=1)
     ratio = pan / np.maximum(intensity, EPS)
     return ms * ratio
