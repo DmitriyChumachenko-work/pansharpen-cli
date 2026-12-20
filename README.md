@@ -47,6 +47,30 @@ out = pansharpen("ms.tif", "pan.tif", "sharp.tif", method="brovey", bands=[3, 2,
 stretch_to_8bit(out, "sharp.jpg", driver="JPEG")
 ```
 
+## Speed and quality on full scenes
+Measured on 20 December 2026 on a 4-vCPU cloud VM (Intel Xeon 2.1 GHz, 16 GB RAM) with
+[`scripts/benchmark.py`](scripts/benchmark.py). Whole scenes, default block size, deflate output.
+"Consistency" is the result averaged back to the multispectral grid and compared with the
+input (ERGAS-like, lower = fewer colour changes).
+
+| Scene | Input | Output | `mean` | `brovey` | `gsa` |
+|---|---|---|---|---|---|
+| Landsat 8, path 158 row 24 (north Kazakhstan), 10 Jul 2021 | B4 B3 B2 at 30 m + B8 PAN at 15 m | 16101 × 16281 px, 15 m | 48 s / 1.8 | 51 s / 2.1 | 58 s / **1.0** |
+| Sentinel-2 L2A tile 42UXB (Astana), 12 Jul 2024 | B5 B6 B7 B11 B12 at 20 m + B8 at 10 m as PAN | 10980 × 10980 px, 10 m | 103 s / 33.2 | 100 s / 39.7 | 96 s / **3.5** |
+
+So a full Landsat scene is sharpened in about **one minute**. Stacking the bands took 7–8 s more.
+For Sentinel-2 red-edge and SWIR bands only `gsa` is usable: B8 (NIR) does not look like SWIR,
+so `mean` and `brovey` change the colours a lot.
+
+Data: Landsat 8 Collection 1 from the Google Cloud public dataset (`gcp-public-data-landsat`),
+courtesy of the U.S. Geological Survey; Sentinel-2 L2A COGs from the AWS open data registry
+(`sentinel-cogs`). Contains modified Copernicus Sentinel data 2024.
+
+To reproduce:
+```bash
+python scripts/benchmark.py LC08_..._B8.TIF LC08_..._B4.TIF LC08_..._B3.TIF LC08_..._B2.TIF --workdir out/
+```
+
 ## Methods
 | Method | Formula | Notes |
 |---|---|---|
